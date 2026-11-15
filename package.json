@@ -1,0 +1,24 @@
+{
+  "name": "daily-food-konsept",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "scripts": {
+    "assets:sync": "node scripts/sync-assets.mjs",
+    "predev": "npm run assets:sync",
+    "dev": "next dev",
+    "prebuild": "npm run assets:sync",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "parse5": "^8.1.1"
+  }
+}
