@@ -35,7 +35,7 @@
     success.setAttribute("role", "status");
     success.setAttribute("tabindex", "-1");
 
-    if (estimator && window.DFBEstimator) {
+    if (estimator && window.BLVEstimator) {
       var result = estimator.querySelector("[data-ge-result]");
       var note = result && result.querySelector(".estimator-result-note");
       var offer = result && result.querySelector(".estimator-result-item:last-child");
