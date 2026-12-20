@@ -40,13 +40,13 @@
       var note = result && result.querySelector(".estimator-result-note");
       var offer = result && result.querySelector(".estimator-result-item:last-child");
       if (note) {
-        note.textContent = "This demonstration estimate is calculated locally from your selections. Your contact details have not been sent, and no commercial offer has been requested.";
+        note.textContent = "Sample estimate: prices, quantities and dates are illustrative placeholders calculated locally from your selections. Your contact details have not been sent, and no offer has been requested.";
       }
       if (offer) {
         var offerLabel = offer.querySelector(".estimator-result-item-label");
         var offerValue = offer.querySelector(".estimator-result-item-value");
         if (offerLabel) offerLabel.textContent = "Estimate type";
-        if (offerValue) offerValue.textContent = "Local demonstration";
+        if (offerValue) offerValue.textContent = "Sample estimate";
       }
       success.textContent = "Your demonstration estimate is ready.";
       // The original estimator observes this state and displays its calculated result.
