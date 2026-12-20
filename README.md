@@ -11,7 +11,7 @@ Kurgusal bir süt ürünleri markası olan Belvina Dairy için Next.js App Route
 
 ## Yerelde çalıştırma
 
-Node.js 20.9 veya üzeri, npm ve ilk medya indirmesi için internet bağlantısı gerekir.
+Node.js 20.9 veya üzeri ve npm gerekir.
 
 ```sh
 npm ci
@@ -27,14 +27,13 @@ npm start
 
 ## Medya ve sayfa içeriği
 
-`npm run dev` ve `npm run build`, manifestteki görsel, video, yazı tipi, 3B model ve animasyon dosyalarını `public/reference-media/` altında hazırlar. Dosyalar indirilirken [`reference/neutralize.json`](reference/neutralize.json) kuralları uygulanır: dosya adları ve metin içindeki marka izleri temizlenir. Üzerinde gerçek marka, logo, ambalaj ya da tesis görüntüsü bulunan dosyalar hiç indirilmez; yerine [`scripts/neutral-assets/`](scripts/neutral-assets/) altındaki özgün yer tutucu çizimler ve videolar kullanılır (logo, ikonlar, ambalaj çizimleri, arka plan videoları). SHA-256 doğrulamasından geçen yerel dosyalar yeniden indirilmez. İndirme kesilirse `npm run assets:sync` ile eksik dosyaları tamamlayabilirsiniz. [Medya manifesti](reference/assets.json)
+Görsel, video, yazı tipi, 3B model ve animasyon dosyaları [`public/reference-media/`](public/reference-media/) altında depoyla birlikte gelir; derleme sırasında dışarıdan bir şey indirilmez. Logo, ikonlar, ambalaj çizimleri ve arka plan videoları bu çalışma için çizilmiş yer tutucu grafiklerdir.
 
 | Dizin | İçerik |
 | --- | --- |
 | [`app/`](app/) | Next.js rotaları ve ortak belge bileşenleri |
 | [`reference/pages/`](reference/pages/) | Sayfa içeriği, stiller ve animasyon başlatma ayarları |
-| [`scripts/`](scripts/) | Medyayı yerelleştirme ve temizleme betiği, yer tutucu medya dosyaları |
-| [`public/concept-forms.js`](public/concept-forms.js) | Form doğrulaması ve yerel demo sonuçları |
+| [`public/`](public/) | Medya dosyaları ve form doğrulaması (`concept-forms.js`) |
 
 ## Not
 
