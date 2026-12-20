@@ -2,17 +2,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-const sourceArgument = process.argv[2];
-const sourceDirectory = sourceArgument && !sourceArgument.startsWith('--') ? path.resolve(sourceArgument) : null;
-const captureOnly = process.argv.includes('--capture-only');
-const publicDirectory = path.resolve(process.env.DAIRY_PUBLIC_DIRECTORY || 'public');
-const manifestPath = path.resolve(process.env.DAIRY_ASSET_MANIFEST || 'reference/assets.json');
-const allowedHosts = new Set([
-  'cdn.prod.website-files.com',
-  'dairy-food.pages.dev',
-  'dairy-food.b-cdn.net',
-  'd3e54v103j8qbb.cloudfront.net',
-]);
+const publicDirectory = path.resolve(process.env.ASSET_PUBLIC_DIRECTORY || 'public');
+const manifestPath = path.resolve(process.env.ASSET_MANIFEST || 'reference/assets.json');
+const overlayDirectory = path.resolve('scripts/neutral-assets');
+const rules = JSON.parse(await fs.readFile(path.resolve('reference/neutralize.json'), 'utf8'));
+const nameRules = rules.nameRules.map(([pattern, replacement]) => [new RegExp(pattern, 'g'), replacement]);
+const textRules = rules.textRules.map(([pattern, replacement]) => [new RegExp(pattern, 'g'), replacement]);
+
 const pending = new Set();
 const visited = new Set();
 const assets = {};
@@ -24,8 +20,10 @@ try {
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
 }
+const allowedHosts = new Set(Object.keys(priorManifest.assets).map(url => new URL(url).hostname));
 let downloaded = 0;
 let reused = 0;
+let overlaid = 0;
 const checksum = buffer => createHash('sha256').update(buffer).digest('hex');
 
 function addUrl(value, base) {
@@ -55,35 +53,29 @@ function findUrls(content, base) {
   }
 }
 
-async function scanDirectory(directory) {
-  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-    const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      await scanDirectory(entryPath);
-    } else if (/\.html$/.test(entry.name)) {
-      findUrls(await fs.readFile(entryPath, 'utf8'), 'https://dairyfoodbg.com/');
-    }
-  }
+function localPath(url) {
+  const segments = url.pathname.split('/');
+  let name = segments.pop();
+  for (const [pattern, replacement] of nameRules) name = name.replace(pattern, replacement);
+  const host = rules.hostAliases[url.hostname] ?? url.hostname;
+  return `/reference-media/${host}${[...segments, name].join('/')}`;
 }
 
-function localPath(url) {
-  return `/reference-media/${url.hostname}${url.pathname}`;
+function neutralize(text) {
+  for (const [pattern, replacement] of textRules) text = text.replace(pattern, replacement);
+  return text;
 }
 
 async function download(urlString) {
   const url = new URL(urlString);
   const pathname = localPath(url);
   const destination = path.join(publicDirectory, decodeURIComponent(pathname));
+  const overlay = path.join(overlayDirectory, decodeURIComponent(pathname.slice('/reference-media/'.length)));
   try {
     const previous = priorManifest.checksums?.[urlString];
     let buffer;
     try {
-      const existing = await fs.readFile(destination).catch(async error => {
-        if (error.code !== 'ENOENT' || !pathname.includes('%')) throw error;
-        const legacy = await fs.readFile(path.join(publicDirectory, pathname));
-        await fs.writeFile(destination, legacy);
-        return legacy;
-      });
+      const existing = await fs.readFile(destination);
       if (previous && checksum(existing) === previous.sha256) buffer = existing;
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -92,36 +84,49 @@ async function download(urlString) {
       reused += 1;
       checksums[urlString] = previous;
     } else {
-      let response;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        try {
-          response = await fetch(url, { signal: AbortSignal.timeout(90000) });
-          if (response.ok) break;
-          if (response.status < 500 && response.status !== 429) break;
-        } catch (error) {
-          if (attempt === 2) throw error;
+      const replacement = await fs.readFile(overlay).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return null;
+      });
+      if (replacement) {
+        buffer = replacement;
+        overlaid += 1;
+        checksums[urlString] = {};
+      } else {
+        let response;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            response = await fetch(url, { signal: AbortSignal.timeout(90000) });
+            if (response.ok) break;
+            if (response.status < 500 && response.status !== 429) break;
+          } catch (error) {
+            if (attempt === 2) throw error;
+          }
         }
-      }
-      if (!response?.ok) throw new Error(`HTTP ${response?.status ?? 'unavailable'}`);
-      buffer = Buffer.from(await response.arrayBuffer());
-      checksums[urlString] = { sourceSha256: checksum(buffer) };
-      downloaded += 1;
-      if (/\.(css|js|json)$/.test(url.pathname)) findUrls(buffer.toString('utf8'), urlString);
-      if (url.pathname.endsWith('.css')) {
-        const css = buffer.toString('utf8').replace(/url\(\s*(["']?)([^"')\s]+)\1\s*\)/g, (match, quote, value) => {
-          if (value.startsWith('data:') || value.startsWith('#')) return match;
-          const dependency = new URL(value, urlString);
-          if (!allowedHosts.has(dependency.hostname)) return match;
-          return `url("${localPath(dependency)}")`;
-        });
-        buffer = Buffer.from(css);
+        if (!response?.ok) throw new Error(`HTTP ${response?.status ?? 'unavailable'}`);
+        buffer = Buffer.from(await response.arrayBuffer());
+        checksums[urlString] = { sourceSha256: checksum(buffer) };
+        downloaded += 1;
+        if (/\.(css|js|json)$/.test(url.pathname)) {
+          const source = buffer.toString('utf8');
+          findUrls(source, urlString);
+          let text = source;
+          if (url.pathname.endsWith('.css')) {
+            text = text.replace(/url\(\s*(["']?)([^"')\s]+)\1\s*\)/g, (match, quote, value) => {
+              if (value.startsWith('data:') || value.startsWith('#')) return match;
+              const dependency = new URL(value, urlString);
+              if (!allowedHosts.has(dependency.hostname)) return match;
+              return `url("${localPath(dependency)}")`;
+            });
+          }
+          buffer = Buffer.from(neutralize(text));
+        }
       }
       await fs.mkdir(path.dirname(destination), { recursive: true });
       await fs.writeFile(destination, buffer);
       checksums[urlString].sha256 = checksum(buffer);
       checksums[urlString].bytes = buffer.length;
     }
-    if (/\.(css|js|json)$/.test(url.pathname)) findUrls(buffer.toString('utf8'), urlString);
     assets[urlString] = pathname;
   } catch (error) {
     assets[urlString] = pathname;
@@ -130,24 +135,7 @@ async function download(urlString) {
   }
 }
 
-if (sourceDirectory) await scanDirectory(sourceDirectory);
 for (const url of Object.keys(priorManifest.assets)) addUrl(url);
-for (const asset of [
-  'main.js', 'motion.css', 'hero.js', 'globe.js',
-  'hero/sky-still.webp', 'globe/countries-110m.json',
-  'packages/tetra-1l-v2.glb', 'packages/sig-1l-v2.glb',
-  'packages/tetra-025l-v2.glb', 'packages/bag-in-box-v2.glb',
-]) {
-  addUrl(`https://dairy-food.pages.dev/${asset}`);
-}
-
-if (captureOnly) {
-  for (const url of pending) {
-    assets[url] = localPath(new URL(url));
-    if (priorManifest.checksums?.[url]) checksums[url] = priorManifest.checksums[url];
-  }
-  pending.clear();
-}
 
 while (pending.size) {
   const batch = [...pending].filter(url => !visited.has(url)).slice(0, 8);
@@ -168,5 +156,5 @@ await fs.mkdir(path.dirname(manifestPath), { recursive: true });
 const temporaryManifest = `${manifestPath}.${process.pid}.tmp`;
 await fs.writeFile(temporaryManifest, JSON.stringify(manifest, null, 2) + '\n');
 await fs.rename(temporaryManifest, manifestPath);
-console.log(`${Object.keys(assets).length} assets in ${publicDirectory}. ${downloaded} downloaded, ${reused} verified, ${failures.length} failed.`);
+console.log(`${Object.keys(assets).length} assets in ${publicDirectory}. ${downloaded} downloaded, ${overlaid} replaced with neutral versions, ${reused} verified, ${failures.length} failed.`);
 if (failures.length) process.exitCode = 1;
